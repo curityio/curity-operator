@@ -387,8 +387,8 @@ kubectl -n demo get secret my-cluster-admin-creds -o jsonpath='{.data.ADMIN_PASS
 | `probes` | object | Default liveness/readiness probe config |
 | `imagePullPolicy` | enum: `Always`/`Never`/`IfNotPresent` | Pull policy for the main Curity container. Unset → tag-aware default (`Always` for `:latest`/untagged, else `IfNotPresent`) |
 | `terminationGracePeriodSeconds` | int64 (0–3600) | Pod shutdown grace period (default `30`); raise (60–180) for Curity's JVM drain |
-| `securityContext` | object | Pod-level security context; **merged** over the operator's required defaults (`runAsUser 10001`, `runAsGroup`/`fsGroup 10000`) so omitting a field never strips the required UID/GID |
-| `containerSecurityContext` | object | Security context for the main Curity container (privilege, capabilities, etc.) |
+| `securityContext` | object | Pod-level security context; **merged** over the operator's required defaults (`runAsUser 10001`, `runAsGroup`/`fsGroup 10000`) so omitting a field never strips the required UID/GID. Also applied to the operator's `genclust` cluster-config Job |
+| `containerSecurityContext` | object | Security context for the main Curity container (privilege, capabilities, etc.). Also applied to the `genclust` container of the cluster-config Job |
 | `initContainers` | list | Your init containers, **appended** (never override operator-managed containers); name `curity` reserved; max 16 |
 | `extraContainers` | list | Your sidecar containers, **appended** (never override operator-managed containers); same naming rules as `initContainers`; max 16 |
 | `networkPolicy` | object | Operator-managed NetworkPolicy protecting the cluster's admin node (cluster-scoped, opt-in by presence). See [Network policy](#network-policy) |

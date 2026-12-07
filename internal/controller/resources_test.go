@@ -1785,6 +1785,93 @@ func TestBuildClusterConfigJob_PodFailurePolicyAndTerminationMessage(t *testing.
 	}
 }
 
+// The genclust Job used to hardcode its pod security context, so a cluster
+// whose SCC or PodSecurity policy constrains the allowed UID/GID ranges had
+// its config Job rejected at admission even with a compliant
+// spec.securityContext. Regression test for #78.
+func TestBuildClusterConfigJob_InheritsClusterSecurityContext(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.SecurityContext = &corev1.PodSecurityContext{
+		RunAsUser:  ptr.To(int64(1000640000)),
+		RunAsGroup: ptr.To(int64(1000640000)),
+		FSGroup:    ptr.To(int64(1000640000)),
+	}
+	cluster.Spec.ContainerSecurityContext = &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptr.To(false),
+		RunAsNonRoot:             ptr.To(true),
+	}
+
+	job := buildClusterConfigJob(cluster, "admin-1", "", portConfig)
+
+	sc := job.Spec.Template.Spec.SecurityContext
+	if sc == nil {
+		t.Fatal("job pod has no securityContext")
+	}
+	if sc.RunAsUser == nil || *sc.RunAsUser != 1000640000 {
+		t.Errorf("expected runAsUser 1000640000, got %v", sc.RunAsUser)
+	}
+	if sc.RunAsGroup == nil || *sc.RunAsGroup != 1000640000 {
+		t.Errorf("expected runAsGroup 1000640000, got %v", sc.RunAsGroup)
+	}
+	if sc.FSGroup == nil || *sc.FSGroup != 1000640000 {
+		t.Errorf("expected fsGroup 1000640000, got %v", sc.FSGroup)
+	}
+
+	csc := job.Spec.Template.Spec.Containers[0].SecurityContext
+	if csc == nil {
+		t.Fatal("genclust container has no securityContext")
+	}
+	if csc.AllowPrivilegeEscalation == nil || *csc.AllowPrivilegeEscalation {
+		t.Errorf("expected allowPrivilegeEscalation=false, got %v", csc.AllowPrivilegeEscalation)
+	}
+	if csc.RunAsNonRoot == nil || !*csc.RunAsNonRoot {
+		t.Errorf("expected runAsNonRoot=true, got %v", csc.RunAsNonRoot)
+	}
+}
+
+// A partial override must not strip the UID/GID the Curity image needs — the
+// same guarantee mergePodSecurityContext gives the node Deployments.
+func TestBuildClusterConfigJob_PartialSecurityContextKeepsDefaults(t *testing.T) {
+	cluster := newTestCluster()
+	policy := corev1.FSGroupChangeOnRootMismatch
+	cluster.Spec.SecurityContext = &corev1.PodSecurityContext{
+		FSGroup:             ptr.To(int64(1000640000)),
+		FSGroupChangePolicy: &policy,
+	}
+
+	sc := buildClusterConfigJob(cluster, "admin-1", "", portConfig).Spec.Template.Spec.SecurityContext
+
+	if sc.FSGroup == nil || *sc.FSGroup != 1000640000 {
+		t.Errorf("user fsGroup not applied: %v", sc.FSGroup)
+	}
+	if sc.FSGroupChangePolicy == nil || *sc.FSGroupChangePolicy != policy {
+		t.Errorf("user fsGroupChangePolicy not applied: %v", sc.FSGroupChangePolicy)
+	}
+	if sc.RunAsUser == nil || *sc.RunAsUser != 10001 {
+		t.Errorf("expected default runAsUser 10001, got %v", sc.RunAsUser)
+	}
+	if sc.RunAsGroup == nil || *sc.RunAsGroup != 10000 {
+		t.Errorf("expected default runAsGroup 10000, got %v", sc.RunAsGroup)
+	}
+}
+
+// buildClusterConfigJob must not mutate the CR it reads from.
+func TestBuildClusterConfigJob_DoesNotMutateClusterSpec(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.SecurityContext = &corev1.PodSecurityContext{
+		FSGroup: ptr.To(int64(1000640000)),
+	}
+
+	buildClusterConfigJob(cluster, "admin-1", "", portConfig)
+
+	if cluster.Spec.SecurityContext.RunAsUser != nil {
+		t.Errorf("cluster spec was mutated: runAsUser is now %v", cluster.Spec.SecurityContext.RunAsUser)
+	}
+	if cluster.Spec.SecurityContext.RunAsGroup != nil {
+		t.Errorf("cluster spec was mutated: runAsGroup is now %v", cluster.Spec.SecurityContext.RunAsGroup)
+	}
+}
+
 func TestExtractGenclustFailureMessage(t *testing.T) {
 	pod := func(csName string, exit int32, msg, reason string) corev1.Pod {
 		return corev1.Pod{

@@ -759,15 +759,17 @@ func buildClusterConfigJob(cluster *v1alpha1.IdentityServerCluster, adminNodeNam
 				Spec: corev1.PodSpec{
 					RestartPolicy:                corev1.RestartPolicyNever,
 					AutomountServiceAccountToken: ptr.To(false),
-					SecurityContext: &corev1.PodSecurityContext{
-						RunAsUser:  ptr.To(int64(10001)),
-						RunAsGroup: ptr.To(int64(10000)),
-						FSGroup:    ptr.To(int64(10000)),
-					},
+					// Same merge the node Deployments use: the user's context is
+					// layered over the operator's required UID/GID so a cluster
+					// whose SCC or PodSecurity policy constrains the allowed
+					// ranges can run genclust too. Omitted fields still fall back
+					// to the UID/GID the Curity image needs.
+					SecurityContext: mergePodSecurityContext(cluster.Spec.SecurityContext),
 					Containers: []corev1.Container{
 						{
-							Name:  "genclust",
-							Image: buildImage(cluster),
+							Name:            "genclust",
+							Image:           buildImage(cluster),
+							SecurityContext: cluster.Spec.ContainerSecurityContext,
 							// Surface genclust's log tail in terminated.message so the
 							// failure cause is readable from status without streaming logs.
 							TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
